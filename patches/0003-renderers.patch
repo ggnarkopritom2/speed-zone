@@ -1,0 +1,26 @@
+diff --git a/recomp/runtime/gx_gl.c b/recomp/runtime/gx_gl.c
+index 61717d3..23764ac 100644
+--- a/recomp/runtime/gx_gl.c
++++ b/recomp/runtime/gx_gl.c
+@@ -62,6 +62,8 @@ static void window_ready(struct GLFWwindow *window) { (void)window; }
+ static void start(const GxAttribute *attributes, int attribute_count, size_t bytes) {
+   glfwMakeContextCurrent(window_handle());
+   glfwSwapInterval(0);
++  const char *renderer = (const char *)glGetString(GL_RENDERER);
++  fprintf(stderr, "OpenGL: %s\n", renderer ? renderer : "unknown renderer");
+   GLuint color, depth;
+   glGenTextures(1, &color);
+   glBindTexture(GL_TEXTURE_2D, color);
+diff --git a/recomp/translate/build_file.py b/recomp/translate/build_file.py
+index 01d16fd..decf3ae 100644
+--- a/recomp/translate/build_file.py
++++ b/recomp/translate/build_file.py
+@@ -42,7 +42,7 @@ if sys.platform == "linux" and os.uname().machine == "aarch64":
+     FLAGS += " -mcpu=cortex-a76"  # The Raspberry Pi 5.
+ COMMON_LINK_FLAGS = "-L/usr/local/lib -lglfw -lm -lpthread"
+ VULKAN_LINK_FLAGS = (f"-L{VULKAN_SDK}/lib -Wl,-rpath,{VULKAN_SDK}/lib " if VULKAN_SDK else "") + "-lvulkan"
+-SHADERC = "shaderc" if sys.platform == "linux" else "shaderc_shared"  # Debian's name for it.
++SHADERC = os.environ.get("SPEEDZONE_SHADERC", "shaderc") if sys.platform == "linux" else "shaderc_shared"
+ VULKAN_LINK_FLAGS += f" -l{SHADERC}"
+ 
+ # For each platform, what it always links, and what each backend adds. Every platform

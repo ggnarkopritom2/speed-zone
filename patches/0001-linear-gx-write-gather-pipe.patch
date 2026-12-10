@@ -1,0 +1,53 @@
+diff --git a/recomp/runtime/gx_fifo.c b/recomp/runtime/gx_fifo.c
+--- a/recomp/runtime/gx_fifo.c
++++ b/recomp/runtime/gx_fifo.c
+@@ -792,12 +792,15 @@ static void send_burst(void) {
+   uint32_t write = hw_peek(PI_FIFO_WRITE, 4) & PI_ADDRESS_MASK;
+   uint32_t base = hw_peek(PI_FIFO_BASE, 4) & PI_ADDRESS_MASK;
+   uint32_t limit = ring_limit(hw_peek(PI_FIFO_END, 4) & PI_ADDRESS_MASK);
+-  if (write >= limit) write = base;
++  int linked = chip_follows_cpu();
++  // A redirected pipe may use a dummy end below its linear MEM2 destination.
++  // Don't clamp such writes to the base; still wrap at an actual end boundary.
++  if (write == limit || (linked && write > limit)) write = base;
+   memcpy(host(write | 0x80000000u), burst, BURST_BYTES);
+   write += BURST_BYTES;
+   // The game reads a display list's size from the write position, and the Mii face
+   // mask's list fills its buffer exactly, so only the live FIFO turns over at once.
+-  hw_poke(PI_FIFO_WRITE, write >= limit && chip_follows_cpu() ? base : write, 4);
++  hw_poke(PI_FIFO_WRITE, linked && write >= limit ? base : write, 4);
+   pump();
+   // Checks for interrupts come too rarely to stop a fast writer before it laps the chip.
+   if ((fifo_flags & CP_STATUS_OVERFLOW) && (cpu.msr & MSR_INTERRUPTS)) poll_interrupts();
+diff --git a/test/c/test_fifo.c b/test/c/test_fifo.c
+--- a/test/c/test_fifo.c
++++ b/test/c/test_fifo.c
+@@ -12,6 +12,8 @@ int gx_read_vertices(const uint8_t *d, int f, int c, Vertex *o) { return c; }
+ enum { BASE = 0x100000, END = BASE + 0x10000 - 4, LIMIT = BASE + 0x10000 };
+ int main(void) {
+   memory_start();
++  // Check the cursor synchronously and avoid a worker racing with test teardown.
++  threaded = 0;
+   CHECK_EQ(ring_limit(END), LIMIT);
+   CHECK_EQ(ring_limit(LIMIT), LIMIT);
+   CHECK_EQ(ring_limit(LIMIT + 1), LIMIT + 32);
+@@ -42,5 +42,19 @@ int main(void) {
+   CHECK_EQ(hw_peek(PI_FIFO_WRITE, 4), BASE + 32);
+ 
++  // Redirecting writes into MEM2 may put the cursor above the dummy FIFO end.
++  // The burst must land at the cursor, never in the Wii's low system memory.
++  uint32_t redirected = MEM2_START + 0x1000;
++  hw_poke(PI_FIFO_BASE, 0, 4);
++  hw_poke(PI_FIFO_END, 0x04000000, 4);
++  hw_poke(PI_FIFO_WRITE, redirected, 4);
++  wr32(0x80000000u, 0xdeadbeef);
++  for (int i = 0; i < 8; i++) graphics_write(PIPE_FIRST, 0x11223344, 4);
++  CHECK_EQ(hw_peek(PI_FIFO_WRITE, 4), redirected + 32);
++  CHECK_EQ(rd32(0x80000000u | redirected), 0x11223344);
++  CHECK_EQ(rd32(0x80000000u), 0xdeadbeef);
++
+   // The live FIFO turns over at once, at the 32-byte boundary, not at END.
++  hw_poke(PI_FIFO_BASE, BASE, 4);
++  hw_poke(PI_FIFO_END, END, 4);
+   write_pair(CP_FIFO_BASE, BASE);
+   hw_poke(CP_CONTROL, CONTROL_LINK, 2);

@@ -1,0 +1,184 @@
+diff --git a/recomp/runtime/controllers.c b/recomp/runtime/controllers.c
+index 02e4434..1aadbcc 100644
+--- a/recomp/runtime/controllers.c
++++ b/recomp/runtime/controllers.c
+@@ -15,6 +15,7 @@ static const char *control_names[KEY_CONTROLS] = {
+   "up", "down", "left", "right", "a", "b", "one", "two", "plus", "minus", "home",
+   "l", "r", "zl", "zr", "c", "z",
+   "stick_up", "stick_down", "stick_left", "stick_right",
++  "right_stick_up", "right_stick_down", "right_stick_left", "right_stick_right",
+   "shake", "next_attachment", "motionplus", "board", "lean_left", "lean_right", "lean_forward", "lean_back",
+ };
+ 
+@@ -40,6 +41,7 @@ static const char *default_keys[KEY_CONTROLS] = {
+   "up", "down", "left", "right", "enter", "backspace", "1", "2", "equal", "minus", "h",
+   "x", "c", "z", "v", "c", "z",
+   "up", "down", "left", "right",
++  "none", "none", "none", "none",
+   "q", "f2", "f3", "space", "a", "d", "w", "s",
+ };
+ 
+diff --git a/recomp/runtime/controllers.h b/recomp/runtime/controllers.h
+index f7c12da..8f4fc38 100644
+--- a/recomp/runtime/controllers.h
++++ b/recomp/runtime/controllers.h
+@@ -25,6 +25,7 @@ typedef enum {
+   KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_A, KEY_B, KEY_ONE, KEY_TWO, KEY_PLUS, KEY_MINUS, KEY_HOME,
+   KEY_L, KEY_R, KEY_ZL, KEY_ZR, KEY_C, KEY_Z,
+   KEY_STICK_UP, KEY_STICK_DOWN, KEY_STICK_LEFT, KEY_STICK_RIGHT,
++  KEY_RIGHT_STICK_UP, KEY_RIGHT_STICK_DOWN, KEY_RIGHT_STICK_LEFT, KEY_RIGHT_STICK_RIGHT,
+   KEY_SHAKE, KEY_NEXT_ATTACHMENT, KEY_MOTIONPLUS, KEY_BOARD, KEY_LEAN_LEFT, KEY_LEAN_RIGHT, KEY_LEAN_FORWARD, KEY_LEAN_BACK,
+   KEY_CONTROLS,
+ } KeyControl;
+diff --git a/recomp/runtime/input.c b/recomp/runtime/input.c
+index 89363a6..8a69668 100644
+--- a/recomp/runtime/input.c
++++ b/recomp/runtime/input.c
+@@ -20,6 +20,7 @@ typedef struct {
+   uint64_t pulse_until, shake_until;
+   float pointer_x, pointer_y, roll;
+   float sticks[4];
++  float key_sticks[4];
+   float accel[3], nunchuk_stick[2], nunchuk_accel[3], gyro[3];
+   Attachment attachment;
+   int motionplus;
+@@ -87,8 +88,16 @@ void input_pointer(int player, float x, float y) {
+ void input_stick(int player, float x, float y) {
+   if (!valid(player)) return;
+   pthread_mutex_lock(&lock);
+-  players[player].sticks[0] = x;
+-  players[player].sticks[1] = y;
++  players[player].key_sticks[0] = x;
++  players[player].key_sticks[1] = y;
++  pthread_mutex_unlock(&lock);
++}
++
++void input_right_stick(int player, float x, float y) {
++  if (!valid(player)) return;
++  pthread_mutex_lock(&lock);
++  players[player].key_sticks[2] = x;
++  players[player].key_sticks[3] = y;
+   pthread_mutex_unlock(&lock);
+ }
+ 
+@@ -144,6 +153,9 @@ void input_snapshot(int player, PlayerState *out) {
+   out->pointer_y = p->pointer_y;
+   out->roll = p->roll;
+   memcpy(out->sticks, p->sticks, sizeof out->sticks);
++  for (int i = 0; i < 4; i++) {
++    if (p->key_sticks[i]) out->sticks[i] = p->key_sticks[i];
++  }
+   memcpy(out->accel, p->accel, sizeof out->accel);
+   memcpy(out->nunchuk_stick, p->nunchuk_stick, sizeof out->nunchuk_stick);
+   memcpy(out->nunchuk_accel, p->nunchuk_accel, sizeof out->nunchuk_accel);
+@@ -386,6 +398,8 @@ int input_run_command(const char *line) {
+   else if (sscanf(line, "release %15s", name) == 1 && (button = button_named(name))) input_hold(player, button, 0);
+   else if (sscanf(line, "pointer %f %f", &x, &y) == 2) input_pointer(player, x, y);
+   else if (sscanf(line, "stick %f %f", &x, &y) == 2) input_stick(player, x, y);
++  else if (sscanf(line, "right stick %f %f", &x, &y) == 2 && x >= -1 && x <= 1 && y >= -1 && y <= 1)
++    input_right_stick(player, x, y);
+   else if (sscanf(line, "accel %f %f %f", &x, &y, &z) == 3) input_accel(player, (float[3]){x, y, z});
+   else if (sscanf(line, "roll %f", &x) == 1) {
+     // Turned and otherwise still: gravity moves round to the remote's side as well, which
+diff --git a/recomp/runtime/input.h b/recomp/runtime/input.h
+index 1fce4fb..6ef8278 100644
+--- a/recomp/runtime/input.h
++++ b/recomp/runtime/input.h
+@@ -46,6 +46,7 @@ void input_hold(int player, uint32_t buttons, int down);
+ void input_press(int player, uint32_t buttons);  // Held for a tenth of a second.
+ void input_pointer(int player, float x, float y);
+ void input_stick(int player, float x, float y);  // The left stick, -1 to 1 with y growing up.
++void input_right_stick(int player, float x, float y);
+ void input_snapshot(int player, PlayerState *out);
+ uint32_t input_buttons(int player);
+ // A host controller's share of a player's buttons, kept apart from the keyboard's holds so
+diff --git a/recomp/runtime/wii_remote.c b/recomp/runtime/wii_remote.c
+index aa06d5b..5454488 100644
+--- a/recomp/runtime/wii_remote.c
++++ b/recomp/runtime/wii_remote.c
+@@ -301,7 +301,12 @@ void wii_remote_simulated_update(int device, uint64_t now) {
+   follow_plug(device, 0);
+   const Mode *mode = remotes[device].mode;
+   if (!mode || now < remotes[device].next_report) return;
+-  remotes[device].next_report = now + REPORT_TICKS;
++  // Only for the simulated Classic Controller; physical devices, motion gaming and
++  // the board still keep the Wii's original cadence.
++  static int fast = -1;
++  if (fast < 0) fast = getenv("SPEEDZONE_FAST_INPUT") != NULL;
++  remotes[device].next_report = now + (fast && !is_board(device) && remotes[device].plugged == ATTACHMENT_CLASSIC
++                                      ? REPORT_TICKS / 2 : REPORT_TICKS);
+   uint8_t report[REPORT_BYTES] = {mode->mode};
+   PlayerState player = {0};
+   if (!is_board(device)) input_snapshot(device, &player);
+diff --git a/recomp/runtime/window.c b/recomp/runtime/window.c
+index 9fad7e3..1783508 100644
+--- a/recomp/runtime/window.c
++++ b/recomp/runtime/window.c
+@@ -78,28 +78,39 @@ static void set_fullscreen(int on) {
+ 
+ static void on_key(GLFWwindow *from, int key, int scancode, int action, int mods) {
+   (void)from; (void)scancode;
+-  if (action == GLFW_REPEAT) return;
++  if (action == GLFW_REPEAT || key < 0 || key > GLFW_KEY_LAST) return;
+   if (action == GLFW_PRESS && (key == GLFW_KEY_F11 || (key == GLFW_KEY_ENTER && (mods & GLFW_MOD_ALT)))) {
+     set_fullscreen(!fullscreen);
+     return;
+   }
+   int down = action == GLFW_PRESS, player = controllers_keyboard_player();
++  static unsigned char key_down[GLFW_KEY_LAST + 1];
++  if (key_down[key] == down) return;
++  key_down[key] = (unsigned char)down;
+   KeyControl controls[KEY_CONTROLS];
+   int count = controllers_controls_for(key, controls, KEY_CONTROLS);
+   // The stick keys tilt the Classic Controller's left stick, which games such as Mario
+   // Kart steer with, and the Nunchuk's.
+-  static int stick[4];
++  static int held[KEY_CONTROLS];
+   static float lean_x, lean_y;
+   for (int i = 0; i < count; i++) {
+     KeyControl control = controls[i];
++    int was_down = held[control] > 0;
++    if (down) held[control]++;
++    else if (held[control]) held[control]--;
++    if (was_down == (held[control] > 0)) continue;  // A second key can hold the same control.
+     if (control_buttons[control] && player >= 0) input_hold(player, control_buttons[control], down);
+     if (control >= KEY_STICK_UP && control <= KEY_STICK_RIGHT && player >= 0) {
+-      stick[control - KEY_STICK_UP] = down;
+-      float x = (float)(stick[KEY_STICK_RIGHT - KEY_STICK_UP] - stick[KEY_STICK_LEFT - KEY_STICK_UP]);
+-      float y = (float)(stick[0] - stick[KEY_STICK_DOWN - KEY_STICK_UP]);
++      float x = (float)((held[KEY_STICK_RIGHT] > 0) - (held[KEY_STICK_LEFT] > 0));
++      float y = (float)((held[KEY_STICK_UP] > 0) - (held[KEY_STICK_DOWN] > 0));
+       input_stick(player, x, y);
+       input_nunchuk_stick(player, x, y);
+     }
++    if (control >= KEY_RIGHT_STICK_UP && control <= KEY_RIGHT_STICK_RIGHT && player >= 0) {
++      float x = (float)((held[KEY_RIGHT_STICK_RIGHT] > 0) - (held[KEY_RIGHT_STICK_LEFT] > 0));
++      float y = (float)((held[KEY_RIGHT_STICK_UP] > 0) - (held[KEY_RIGHT_STICK_DOWN] > 0));
++      input_right_stick(player, x, y);
++    }
+     if (control == KEY_SHAKE && down && player >= 0) input_shake(player);
+     // The next attachment: none, a Nunchuk, a Classic Controller.
+     if (control == KEY_NEXT_ATTACHMENT && down && player >= 0) {
+diff --git a/test/c/test_players.c b/test/c/test_players.c
+index c245cc9..c08909e 100644
+--- a/test/c/test_players.c
++++ b/test/c/test_players.c
+@@ -40,6 +40,18 @@ int main(void) {
+   input_snapshot(2, &state);
+   CHECK(state.sticks[0] == -1 && state.sticks[1] == 1);
+   CHECK(state.pointer_x == 0);
++  // Keyboard axes override a connected pad for as long as they are held.
++  input_classic_sticks(0, (float[]){0.25f, 0.5f}, (float[]){0.5f, 0.25f});
++  input_stick(0, -1, 0);
++  CHECK(input_run_command("right stick 0 -1"));
++  input_snapshot(0, &state);
++  CHECK(state.sticks[0] == -1 && state.sticks[1] == 0.5f);
++  CHECK(state.sticks[2] == 0.5f && state.sticks[3] == -1);
++  CHECK(!input_run_command("right stick 0 2"));
++  input_stick(0, 0, 0);
++  input_right_stick(0, 0, 0);
++  input_snapshot(0, &state);
++  CHECK(state.sticks[0] == 0.25f && state.sticks[3] == 0.25f);
+   input_hold(1, BUTTON_A, 0);
+   input_hold(PLAYERS, BUTTON_A, 1);  // No such player: nothing happens.
+ 
