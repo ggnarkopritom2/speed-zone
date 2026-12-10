@@ -25,7 +25,11 @@ FIFO_PATCH = ROOT / "patches/0001-linear-gx-write-gather-pipe.patch"
 DEFAULT_INPUT = ROOT / "controllers.default.ini"
 KEYBOARD_PATCH = ROOT / "patches/0002-keyboard-controls.patch"
 RENDERER_PATCH = ROOT / "patches/0003-renderers.patch"
-LAYOUTS = {"wasd": ROOT / "controls.ini", "arrows": ROOT / "controls.arrows.ini"}
+LAYOUTS = {
+    "wasd": ROOT / "controls.ini",
+    "arrows": ROOT / "controls.arrows.ini",
+    "tilt": ROOT / "controls.tilt.ini",
+}
 
 
 def run(*args, **kwargs):
@@ -161,7 +165,7 @@ def play(args):
         existing = env.get("LD_LIBRARY_PATH")
         env["LD_LIBRARY_PATH"] = str(local_glfw.parent) + (f":{existing}" if existing else "")
     env.setdefault("WII_RECOMP_REMOTES", "simulated")
-    env.setdefault("WII_RECOMP_ATTACHMENT", "classic")
+    env.setdefault("WII_RECOMP_ATTACHMENT", "none" if args.layout == "tilt" else "classic")
     env.setdefault("WII_RECOMP_SHOP_SERVER", "off")
     env.setdefault("WII_RECOMP_SCALE", "1")
     if args.controls is not None:
@@ -211,8 +215,8 @@ def main():
     player.add_argument("--fullscreen", action="store_true")
     player.add_argument("--gameplay", type=Path, help="использовать другой INI для Battle и ботов")
     layout = player.add_mutually_exclusive_group()
-    layout.add_argument("--layout", choices=("wasd", "arrows", "legacy"),
-                        help="раскладка: WASD, стрелки или старые настройки")
+    layout.add_argument("--layout", choices=(*LAYOUTS, "legacy"),
+                        help="раскладка: WASD, стрелки, наклон геймпада или старые настройки")
     layout.add_argument("--controls", type=Path, help="использовать свой INI-файл управления")
     player.add_argument("--fps", action="store_true", help="печатать частоту кадров в терминал")
     player.add_argument("--renderer", choices=("opengl", "vulkan"), help="выбрать графический бэкенд")
