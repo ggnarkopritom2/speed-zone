@@ -76,6 +76,44 @@ HOOKS = (
 }
 """,
     ),
+    # CarShopCrossbar skips the first eight skins. Remember only the requested
+    # entry and append it via the original shop path after the regular entries.
+    insert(
+        "void f_801c0558(void) { POLL();\n",
+        "{ uint32_t e = (cpu.r[1] + -96); wr32s(e, cpu.r[1]); cpu.r[1] = e; }\n",
+        "uint32_t bonus_skin = 0;\n"
+        "int adding_bonus = 0;\n",
+    ),
+    insert(
+        "L_801c06f4:;\n",
+        "cpu.r[22] = rd32((cpu.r[22] + 0));\n",
+        "if (adding_bonus) goto L_801c0710;\n",
+    ),
+    insert(
+        "L_801c063c:;\n",
+        "cpu.cr[0] = cr_compare_unsigned(cpu.r[24], 8u);\n",
+        """if (cpu.r[24] < 8) {
+  const char name[] = "AIRaceGre_G";
+  uint32_t key = rd32(cpu.r[22] + 0x10);
+  if (key) {
+    unsigned i = 0;
+    while (i < sizeof name && rd8(key + i) == (unsigned char)name[i]) ++i;
+    if (i == sizeof name) bonus_skin = cpu.r[22];
+  }
+}
+""",
+    ),
+    insert(
+        " if (!cr_bit(2)) { POLL(); goto L_801c063c; }\n",
+        "L_801c0710:;\n",
+        """if (bonus_skin) {
+  cpu.r[22] = bonus_skin;
+  bonus_skin = 0;
+  adding_bonus = 1;
+  goto L_801c0670;
+}
+""",
+    ),
 )
 
 
