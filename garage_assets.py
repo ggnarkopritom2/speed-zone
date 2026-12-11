@@ -1,0 +1,184 @@
+"""Build a local RZSEGJ disc overlay with Ventilator preview and icon assets."""
+
+import errno
+import hashlib
+from pathlib import Path
+import struct
+import tempfile
+import zlib
+
+
+_HEADER = b"KCAP0.1.0\0"
+_ROW = struct.Struct(">4I")
+_TEXTURES = "/amr/resources/textures/skins/"
+
+
+def _align32(size):
+    return (size + 31) & ~31
+
+
+def _key(name):
+    return zlib.crc32((_TEXTURES + name.lower() + ".tex").encode("ascii"))
+
+
+def _index(pak):
+    if not pak.startswith(_HEADER):
+        raise ValueError("Неизвестный формат пакета Speed Zone.")
+    offset, packed, size = struct.unpack_from(">3I", pak, 0x14)
+    rows = zlib.decompress(pak[offset:offset + packed])
+    if len(rows) != size:
+        raise ValueError("Неверный размер каталога пакета Speed Zone.")
+    entries = {}
+    for key, packed, size, offset in _ROW.iter_unpack(rows):
+        if key in entries or offset + packed > len(pak):
+            raise ValueError("Повреждён каталог пакета Speed Zone.")
+        entries[key] = packed, size, offset
+    return entries
+
+
+def _asset(pak, entries, name):
+    key = _key(name)
+    if key not in entries:
+        raise ValueError(f"В пакете не найден ресурс {name}.")
+    packed, size, offset = entries[key]
+    data = zlib.decompress(pak[offset:offset + packed])
+    if len(data) != size:
+        raise ValueError(f"Неверный размер ресурса {name}.")
+    return data
+
+
+def _add_assets(pak, entries, additions):
+    entries = entries.copy()
+    result = bytearray(pak)
+
+    def append(data):
+        offset = _align32(len(result))
+        result.extend(bytes(offset - len(result)))
+        result.extend(data)
+        return offset
+
+    for name, data in additions.items():
+        key = _key(name)
+        if key in entries:
+            raise ValueError(f"Ресурс {name} уже существует: оригинал не заменён.")
+        packed = zlib.compress(data)
+        entries[key] = len(packed), len(data), append(packed)
+    index = b"".join(_ROW.pack(key, *row) for key, row in sorted(entries.items()))
+    packed = zlib.compress(index)
+    struct.pack_into(">4I", result, 0x14, append(packed), len(packed), len(index), 0x40 + len(index))
+    return result
+
+
+def _preview(template, racing_texture):
+    # XET DXT1: a 52-byte header, then the mip levels from largest to
+    # smallest. Keep the stock garage header and use the racing texture's 256² mip.
+    prefix = b"XET\0\x01\x01\x09\0"
+    if (template[:8] != prefix or template[16:24] != struct.pack("<2I", 8, 8)
+            or racing_texture[:8] != prefix
+            or racing_texture[16:24] != struct.pack("<2I", 2, 10)
+            or len(racing_texture) != 699144 or len(template) != 32864):
+        raise ValueError("Неожиданный формат текстуры Ventilator.")
+    start = 52 + (1024**2 + 512**2) // 2
+    pixels = racing_texture[start:start + 256**2 // 2]
+    return template[:52] + pixels + template[52 + len(pixels):-40] + racing_texture[-40:]
+
+
+def _icon(template):
+    # The asset stores ordinary little-endian DXT1 in row-major block order.
+    # The game's texture loader handles conversion for GX.
+    if (template[:8] != b"XET\0\x01\x01\x09\0"
+            or template[16:24] != struct.pack("<2I", 7, 7)
+            or len(template) != 8289):
+        raise ValueError("Неожиданный формат значка Ventilator.")
+    pale, green, dark = 0xc768, 0x6482, 0x2941  # RGB565
+
+    def pixel(x, y):
+        radius = (2 * x - 127)**2 + (2 * y - 127)**2
+        if radius >= 116**2:
+            return None
+        if radius >= 102**2:
+            return dark
+        slant = 2 * x + y - 190
+        return pale if any(abs(slant - stripe) < 8 for stripe in (-38, 0, 38)) else green
+
+    payload = bytearray()
+    for y in range(0, 128, 4):
+        for x in range(0, 128, 4):
+            pixels = [pixel(x + i, y + j) for j in range(4) for i in range(4)]
+            colors = sorted(set(pixels) - {None}) or [0]
+            first, second = colors[0], colors[-1]
+            indices = {first: 0, None: 3}
+            if second != first:
+                indices[second] = 1
+            if len(colors) == 3:
+                indices[colors[1]] = 2
+            bits = sum(indices[color] << (2 * index) for index, color in enumerate(pixels))
+            payload.extend(struct.pack("<HHI", first, second, bits))
+    return template[:52] + payload + template[52 + len(payload):]
+
+
+def _move_interface(fst, size):
+    count = struct.unpack_from(">I", fst, 8)[0]
+    root_end = count * 12
+    end = 0
+    target = None
+    for entry in range(12, root_end, 12):
+        name, offset, length = struct.unpack_from(">3I", fst, entry)
+        if name >> 24:
+            continue
+        at = root_end + name
+        if fst[at:fst.index(0, at)] == b"interface.pak":
+            target = entry
+        end = max(end, 4 * offset + length)
+    if target is None:
+        raise ValueError("В таблице диска не найден interface.pak.")
+    updated = bytearray(fst)
+    struct.pack_into(">2I", updated, target + 4, _align32(end) // 4, size)
+    return updated
+
+
+def garage_disc(disc):
+    """Return original-layout sys/ from a cached overlay; never edit the disc."""
+    interface = (disc / "files/interface.pak").read_bytes()
+    racing = (disc / "files/greenrocket_g3.pak").read_bytes()
+    fst = (disc / "sys/fst.bin").read_bytes()
+    digest = hashlib.sha256(b"speedzone-garage-preview-v2")
+    for data in (interface, racing, fst):
+        digest.update(hashlib.sha256(data).digest())
+    overlay = disc.parent / f"garage-assets-{digest.hexdigest()[:16]}"
+    if overlay.is_dir():
+        return overlay / "sys"
+
+    entries = _index(interface)
+    race_entries = _index(racing)
+    assets = {}
+    for suffix in ("", "_m"):
+        name = f"greenrocket_g3{suffix}"
+        assets[f"p_{name}_02"] = _preview(
+            _asset(interface, entries, f"p_{name}_09"),
+            _asset(racing, race_entries, f"{name}_02"),
+        )
+    assets["icons/airacegre_g"] = _icon(_asset(interface, entries, "icons/racinggreen1"))
+    pak = _add_assets(interface, entries, assets)
+    relocated_fst = _move_interface(fst, len(pak))
+
+    with tempfile.TemporaryDirectory(prefix="garage-assets-", dir=disc.parent) as temp:
+        staging = Path(temp) / "disc"
+        staging.mkdir()
+        for item in disc.iterdir():
+            if item.name not in ("sys", "files"):
+                (staging / item.name).symlink_to(item.resolve())
+                continue
+            target = staging / item.name
+            target.mkdir()
+            for child in item.iterdir():
+                if child.name not in ("fst.bin", "interface.pak"):
+                    (target / child.name).symlink_to(child.resolve())
+        (staging / "sys/fst.bin").write_bytes(relocated_fst)
+        (staging / "files/interface.pak").write_bytes(pak)
+        try:
+            staging.rename(overlay)
+        except OSError as error:
+            if error.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not overlay.is_dir():
+                raise
+    return overlay / "sys"

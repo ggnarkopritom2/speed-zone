@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 from gameplay import DEFAULT_GAMEPLAY, gameplay_env, install_hooks
+from garage_assets import garage_disc
 
 
 ROOT = Path(__file__).resolve().parent
@@ -150,7 +151,8 @@ def build(args):
 
 
 def play(args):
-    sysfiles = check_disc(args.work / "disc")
+    disc = args.work / "disc"
+    check_disc(disc)
     output = args.work / "wii-recomp/recomp/build-rzsegj"
     program = output / "wii-recomp"
     if not program.is_file() or not (output / "title.so").is_file():
@@ -197,6 +199,7 @@ def play(args):
             env.setdefault("WII_RECOMP_PRESENT", "mailbox")
     if args.fullscreen:
         env["WII_RECOMP_FULLSCREEN"] = "1"
+    sysfiles = garage_disc(disc)
     os.execve(program, [str(program), str(sysfiles)], env)
 
 
