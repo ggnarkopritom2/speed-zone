@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gameplay import HOOKS, gameplay_env, install_hooks
+from gameplay import HOOKS, _SINGLE_SKIN_HOOKS, gameplay_env, install_hooks
 
 
 class GameplayTests(unittest.TestCase):
@@ -42,6 +42,17 @@ class GameplayTests(unittest.TestCase):
             for site, hook in HOOKS:
                 self.assertNotIn(site, first)
                 self.assertIn(hook, first)
+
+    def test_upgrades_single_livery_hooks(self):
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            path = directory / "part0000.c"
+            legacy = dict(_SINGLE_SKIN_HOOKS)
+            path.write_text("".join(legacy.get(site, site) for site, _ in HOOKS))
+            install_hooks(directory)
+            for _, hook in HOOKS:
+                self.assertIn(hook, path.read_text())
+            self.assertNotIn('"AIRaceGre_G"', path.read_text())
 
     @unittest.skipUnless(shutil.which("cc"), "C compiler unavailable")
     def test_float_swap_preserves_asset_bytes_under_flush_to_zero(self):

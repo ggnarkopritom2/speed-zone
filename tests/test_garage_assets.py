@@ -39,6 +39,8 @@ class GarageAssetsTests(unittest.TestCase):
 
         garage = xet(32864, 8, 8)
         race = xet(699144, 2, 10)
+        struct.pack_into("<I", garage, 8, 32824)
+        struct.pack_into("<I", race, 8, 699104)
         start = 52 + (1024**2 + 512**2) // 2
         race[start:start + 32768] = b"\xab" * 32768
         preview = _preview(garage, race)
@@ -46,6 +48,7 @@ class GarageAssetsTests(unittest.TestCase):
         self.assertEqual(preview[52:52 + 32768], b"\xab" * 32768)
         self.assertEqual(len(preview), len(garage))
 
-        icon = _icon(xet(8289, 7, 7))
+        icon = _icon(xet(8289, 7, 7), "g", "airacegre_g")
         self.assertEqual(struct.unpack_from("<HHI", icon, 52), (0, 0, 0xffffffff))
         self.assertNotEqual(icon[52 + 8 * (15 * 32 + 15):][:8], icon[52:60])
+        self.assertTrue(icon.endswith(b"\\airacegre_g.tga\0"))

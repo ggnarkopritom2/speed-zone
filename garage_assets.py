@@ -1,4 +1,4 @@
-"""Build a local RZSEGJ disc overlay with Ventilator preview and icon assets."""
+"""Build a local RZSEGJ disc overlay with opponent livery previews and icons."""
 
 import errno
 import hashlib
@@ -11,6 +11,25 @@ import zlib
 _HEADER = b"KCAP0.1.0\0"
 _ROW = struct.Struct(">4I")
 _TEXTURES = "/amr/resources/textures/skins/"
+_CARS = {
+    "bluerocket_g3": "airaceblue",
+    "cyanrocket_g3": "airacecyan",
+    "greenrocket_g3": "airacegre",
+    "magentarocket_g3": "airacemag",
+    "redrocket_g3": "airacered",
+    "yellowrocket_g3": "airaceyell",
+}
+# The same order as the first eight [SKINS] entries on each model.
+_SWATCHES = {
+    "r": (0xc163, 0xff19),
+    "g": (0x6482, 0xc768),
+    "b": (0x3277, 0x9e7f),
+    "c": (0x04f5, 0x9fff),
+    "m": (0xa1d3, 0xfcbf),
+    "y": (0xdf43, 0xffd5),
+    "bk": (0x3186, 0xbdf7),
+    "w": (0xef7d, 0x94b2),
+}
 
 
 def _align32(size):
@@ -76,21 +95,24 @@ def _preview(template, racing_texture):
     if (template[:8] != prefix or template[16:24] != struct.pack("<2I", 8, 8)
             or racing_texture[:8] != prefix
             or racing_texture[16:24] != struct.pack("<2I", 2, 10)
-            or len(racing_texture) != 699144 or len(template) != 32864):
-        raise ValueError("Неожиданный формат текстуры Ventilator.")
+            or struct.unpack_from("<I", racing_texture, 8)[0] != 699104
+            or struct.unpack_from("<I", template, 8)[0] != 32824
+            or len(racing_texture) <= 699104 or len(template) <= 32824):
+        raise ValueError("Неожиданный формат текстуры машины.")
     start = 52 + (1024**2 + 512**2) // 2
     pixels = racing_texture[start:start + 256**2 // 2]
-    return template[:52] + pixels + template[52 + len(pixels):-40] + racing_texture[-40:]
+    return template[:52] + pixels + template[52 + len(pixels):32824] + racing_texture[699104:]
 
 
-def _icon(template):
+def _icon(template, slot, name):
     # The asset stores ordinary little-endian DXT1 in row-major block order.
     # The game's texture loader handles conversion for GX.
     if (template[:8] != b"XET\0\x01\x01\x09\0"
             or template[16:24] != struct.pack("<2I", 7, 7)
             or len(template) != 8289):
-        raise ValueError("Неожиданный формат значка Ventilator.")
-    pale, green, dark = 0xc768, 0x6482, 0x2941  # RGB565
+        raise ValueError("Неожиданный формат значка раскраски.")
+    base, stripe_color = _SWATCHES[slot]
+    dark = 0x2941
 
     def pixel(x, y):
         radius = (2 * x - 127)**2 + (2 * y - 127)**2
@@ -99,7 +121,7 @@ def _icon(template):
         if radius >= 102**2:
             return dark
         slant = 2 * x + y - 190
-        return pale if any(abs(slant - stripe) < 8 for stripe in (-38, 0, 38)) else green
+        return stripe_color if any(abs(slant - stripe) < 8 for stripe in (-38, 0, 38)) else base
 
     payload = bytearray()
     for y in range(0, 128, 4):
@@ -114,7 +136,8 @@ def _icon(template):
                 indices[colors[1]] = 2
             bits = sum(indices[color] << (2 * index) for index, color in enumerate(pixels))
             payload.extend(struct.pack("<HHI", first, second, bits))
-    return template[:52] + payload + template[52 + len(payload):]
+    path = f"X:\\Textures\\Skins\\Icons\\{name}.tga\0".encode("ascii")
+    return template[:52] + payload + template[8244:8248] + struct.pack("<I", len(path) + 4) + path
 
 
 def _move_interface(fst, size):
@@ -140,25 +163,35 @@ def _move_interface(fst, size):
 def garage_disc(disc):
     """Return original-layout sys/ from a cached overlay; never edit the disc."""
     interface = (disc / "files/interface.pak").read_bytes()
-    racing = (disc / "files/greenrocket_g3.pak").read_bytes()
     fst = (disc / "sys/fst.bin").read_bytes()
-    digest = hashlib.sha256(b"speedzone-garage-preview-v2")
-    for data in (interface, racing, fst):
+    races = {car: disc / "files" / f"{car}.pak" for car in _CARS}
+    digest = hashlib.sha256(b"speedzone-garage-preview-v3")
+    for data in (interface, fst):
         digest.update(hashlib.sha256(data).digest())
+    for path in races.values():
+        with path.open("rb") as racing:
+            checksum = hashlib.sha256()
+            for block in iter(lambda: racing.read(1 << 20), b""):
+                checksum.update(block)
+            digest.update(checksum.digest())
     overlay = disc.parent / f"garage-assets-{digest.hexdigest()[:16]}"
     if overlay.is_dir():
         return overlay / "sys"
 
     entries = _index(interface)
-    race_entries = _index(racing)
     assets = {}
-    for suffix in ("", "_m"):
-        name = f"greenrocket_g3{suffix}"
-        assets[f"p_{name}_02"] = _preview(
-            _asset(interface, entries, f"p_{name}_09"),
-            _asset(racing, race_entries, f"{name}_02"),
-        )
-    assets["icons/airacegre_g"] = _icon(_asset(interface, entries, "icons/racinggreen1"))
+    icon_template = _asset(interface, entries, "icons/racinggreen1")
+    for car, path in races.items():
+        racing = path.read_bytes()
+        race_entries = _index(racing)
+        for marker in ("", "_m"):
+            template = _asset(interface, entries, f"p_{car}{marker}_09")
+            for number in range(1, 9):
+                name = f"{car}{marker}_{number:02}"
+                assets[f"p_{name}"] = _preview(template, _asset(racing, race_entries, name))
+        for slot in _SWATCHES:
+            name = f"{_CARS[car]}_{slot}"
+            assets[f"icons/{name}"] = _icon(icon_template, slot, name)
     pak = _add_assets(interface, entries, assets)
     relocated_fst = _move_interface(fst, len(pak))
 

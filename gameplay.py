@@ -76,8 +76,10 @@ HOOKS = (
 }
 """,
     ),
-    # CarShopCrossbar skips the first eight skins. Remember only the requested
-    # entry and append it via the original shop path after the regular entries.
+)
+
+# Kept only to upgrade generated C from the single-livery build.
+_SINGLE_SKIN_HOOKS = (
     insert(
         "void f_801c0558(void) { POLL();\n",
         "{ uint32_t e = (cpu.r[1] + -96); wr32s(e, cpu.r[1]); cpu.r[1] = e; }\n",
@@ -117,17 +119,72 @@ HOOKS = (
 )
 
 
+def _price_patch(register, item, following):
+    return insert(
+        f"cpu.r[{register}] = cpu.r[0] * (uint32_t)(2500);\n",
+        following,
+        f"""{{ uint32_t key = rd32(rd32(cpu.r[{item}] + 24) + 16);
+  if (key && rd32(key) == 0x41495261u && rd16(key + 4) == 0x6365u) /* AIRace */
+    cpu.r[{register}] = 100;
+}}
+""",
+    )
+
+
+# Let the original shop add its usual rows first. Revisit the eight skipped
+# AIRace entries and feed them through the same item/ownership/selection path.
+_AI_SKIN_INSERTS = (
+    "uint32_t bonus_skin = 0;\n"
+    "unsigned bonus_added = 0;\n"
+    "int adding_bonus = 0;\n",
+    "if (adding_bonus && ++bonus_added == 8) goto L_801c0710;\n",
+    """if (adding_bonus) goto L_801c0670;
+if (cpu.r[24] == 0) {
+  uint32_t key = rd32(cpu.r[22] + 16);
+  if (key && rd32(key) == 0x41495261u && rd16(key + 4) == 0x6365u) /* AIRace */
+    bonus_skin = cpu.r[22];
+}
+""",
+    """if (bonus_skin) {
+  cpu.r[22] = bonus_skin;
+  bonus_skin = 0;
+  adding_bonus = 1;
+  goto L_801c0670;
+}
+""",
+)
+
+_AI_SKIN_ANCHORS = (
+    len("void f_801c0558(void) { POLL();\n"),
+    len("L_801c06f4:;\n"),
+    len("L_801c063c:;\n"),
+    len(" if (!cr_bit(2)) { POLL(); goto L_801c063c; }\n"),
+)
+HOOKS += tuple(
+    insert(site[:anchor], site[anchor:], code)
+    for (site, _), anchor, code in zip(_SINGLE_SKIN_HOOKS, _AI_SKIN_ANCHORS, _AI_SKIN_INSERTS)
+) + (
+    _price_patch(0, 27, "cpu.r[30] = cpu.r[30] + cpu.r[0];\n"),
+    _price_patch(3, 23, "cpu.cr[0] = cr_compare((int32_t)cpu.r[3], 0);\n"),
+)
+
+
 def install_hooks(generated):
+    legacy = dict(_SINGLE_SKIN_HOOKS)
     for site, hook in HOOKS:
         matches = []
         for path in sorted(generated.glob("part*.c")):
             text = path.read_text()
-            matches.extend((path, text) for _ in range(text.count(site) + text.count(hook)))
+            count = text.count(site) + text.count(hook)
+            old = legacy.get(site)
+            if old and old != hook:
+                count += text.count(old)
+            matches.extend((path, text) for _ in range(count))
         if len(matches) != 1:
             raise ValueError(f"Не найдена однозначная точка RZSEGJ: {site.splitlines()[0].strip()}")
         path, text = matches[0]
         if hook not in text:
-            text = text.replace(site, hook)
+            text = text.replace(old, hook) if old and old in text else text.replace(site, hook)
             if "getenv(" in hook and "#include <stdlib.h>\n" not in text:
                 text = "#include <stdlib.h>\n" + text
             path.write_text(text)
