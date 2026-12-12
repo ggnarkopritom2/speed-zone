@@ -1,0 +1,57 @@
+diff --git a/recomp/runtime/input.c b/recomp/runtime/input.c
+--- a/recomp/runtime/input.c
++++ b/recomp/runtime/input.c
+@@ -99,6 +99,17 @@ void input_right_stick(int player, float x, float y) {
+   players[player].key_sticks[3] = y;
+   pthread_mutex_unlock(&lock);
+ }
+-
++
++void input_camera_stick(int player, float axes[2]) {
++  axes[0] = axes[1] = 0;
++  if (!valid(player)) return;
++  pthread_mutex_lock(&lock);
++  Player *p = &players[player];
++  if (p->connected)
++    for (int i = 0; i < 2; i++)
++      axes[i] = p->key_sticks[i + 2] ? p->key_sticks[i + 2] : p->sticks[i + 2];
++  pthread_mutex_unlock(&lock);
++}
++
+ // Called with the lock held.
+ static uint32_t current_buttons(Player *p) {
+diff --git a/recomp/runtime/input.h b/recomp/runtime/input.h
+--- a/recomp/runtime/input.h
++++ b/recomp/runtime/input.h
+@@ -47,6 +47,7 @@ void input_press(int player, uint32_t buttons);  // Held for a tenth of a second.
+ void input_pointer(int player, float x, float y);
+ void input_stick(int player, float x, float y);  // The left stick, -1 to 1 with y growing up.
+ void input_right_stick(int player, float x, float y);
++void input_camera_stick(int player, float axes[2]);
+ void input_snapshot(int player, PlayerState *out);
+ uint32_t input_buttons(int player);
+ // A host controller's share of a player's buttons, kept apart from the keyboard's holds so
+diff --git a/recomp/runtime/pads.c b/recomp/runtime/pads.c
+--- a/recomp/runtime/pads.c
++++ b/recomp/runtime/pads.c
+@@ -169,6 +169,8 @@ static void pad_removed(SDL_JoystickID id) {
+   if (player < 0) return;
+   // The player's remote lets go of everything, and leaves unless a keyboard or mouse keeps it.
+   input_pad_buttons(player, 0);
++  const float neutral[2] = {0, 0};
++  input_classic_sticks(player, neutral, neutral);
+   if (!(controllers_player(player)->sources & (SOURCE_KEYBOARD | SOURCE_MOUSE))) input_connect(player, 0);
+   fprintf(stderr, "controllers: player %d's %s disconnected\n", player + 1, pad->name);
+ }
+@@ -258,8 +260,9 @@ static void pass_to_player(Pad *pad, float seconds, uint64_t now_ms) {
+   uint32_t pressed = state.buttons & ~pad->last_buttons;
+   pad->last_buttons = state.buttons;
+   input_pad_buttons(player, pad_wii_buttons(&state, layout));
+-  if (layout == PAD_AS_CLASSIC) input_classic_sticks(player, state.left, state.right);
+-  else if (layout == PAD_AS_REMOTE) input_nunchuk_stick(player, state.left[0], state.left[1]);
++  // Keep the host stick available even when the emulated Wii Remote is bare.
++  input_classic_sticks(player, state.left, state.right);
++  if (layout == PAD_AS_REMOTE) input_nunchuk_stick(player, state.left[0], state.left[1]);
+   if (layout == PAD_AS_REMOTE && (pressed & PAD_R)) input_shake(player);  // R, unused upright, waggles the remote.
+   uint32_t recenter = pad_button_named(settings->recenter);
+   if (recenter && (pressed & recenter)) pad_pointer_centre(&pad->pointer);

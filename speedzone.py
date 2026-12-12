@@ -13,6 +13,7 @@ import tempfile
 
 from gameplay import DEFAULT_GAMEPLAY, gameplay_env, install_hooks
 from garage_assets import garage_disc
+from camera import install_camera_hooks
 
 
 ROOT = Path(__file__).resolve().parent
@@ -26,6 +27,7 @@ FIFO_PATCH = ROOT / "patches/0001-linear-gx-write-gather-pipe.patch"
 DEFAULT_INPUT = ROOT / "controllers.default.ini"
 KEYBOARD_PATCH = ROOT / "patches/0002-keyboard-controls.patch"
 RENDERER_PATCH = ROOT / "patches/0003-renderers.patch"
+CAMERA_STICK_PATCH = ROOT / "patches/0004-camera-stick.patch"
 LAYOUTS = {
     "wasd": ROOT / "controls.ini",
     "arrows": ROOT / "controls.arrows.ini",
@@ -55,7 +57,7 @@ def get_runtime(work):
     head = run("git", "-C", source, "rev-parse", "HEAD", capture_output=True, text=True)
     if head.stdout.strip() != REVISION:
         raise ValueError(f"Неожиданная ревизия Wii Recomp в {source}. Выберите новый --work.")
-    for patch in (FIFO_PATCH, KEYBOARD_PATCH, RENDERER_PATCH):
+    for patch in (FIFO_PATCH, KEYBOARD_PATCH, RENDERER_PATCH, CAMERA_STICK_PATCH):
         applied = subprocess.run(["git", "-C", source, "apply", "--reverse", "--check", patch],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if applied.returncode != 0:
@@ -132,6 +134,7 @@ def build(args):
             (staging / ".complete").touch()
             staging.rename(generated)
     install_hooks(generated)
+    install_camera_hooks(generated)
     env = os.environ.copy()
     if args.with_vulkan and "SPEEDZONE_SHADERC" not in env and shutil.which("pkg-config"):
         libraries = subprocess.run(["pkg-config", "--libs-only-l", "shaderc"], capture_output=True, text=True)
