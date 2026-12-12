@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 extern void input_camera_stick(int player, float axes[2]);
+extern void input_camera_left_stick(int player, float axes[2]);
 extern uint64_t time_base(void);
 
 typedef struct {
@@ -29,6 +30,8 @@ static void sz_orbit_update(SpeedZoneOrbit *orbit, uint32_t target, int player, 
     orbit->target = target;
     float axes[2];
     input_camera_stick(player, axes);
+    if (sz_deadzone(axes[0]) == 0 && sz_deadzone(axes[1]) == 0)
+        input_camera_left_stick(player, axes);
     const float x = sz_deadzone(axes[0]), y = sz_deadzone(axes[1]);
     if (recenter && x == 0 && y == 0) {
         /* Ease back to the game's chase camera when the stick is released. */
@@ -63,6 +66,16 @@ static void sz_rotate_camera(uint32_t matrix, const float pivot[3], float yaw, f
         wr32(row, double_to_single(c * xp - s * yp + p[0]));
         wr32(row + 4, double_to_single(s * xp + c * yp + p[1]));
         wr32(row + 8, double_to_single(zp + p[2]));
+    }
+}
+
+static void sz_garage_apply(uint32_t matrix, const uint32_t shown[16], float yaw, float pitch) {
+    /* The preview refresh copied a named stock pose into the same viewport.
+       Keep the pose that was actually displayed, including upgrade angles. */
+    for (unsigned i = 0; i < 16; i++) wr32(matrix + 4*i, shown[i]);
+    if (yaw != 0 || pitch != 0) {
+        const float pivot[3] = {0, 0, 0.6f};
+        sz_rotate_camera(matrix, pivot, yaw, pitch);
     }
 }
 

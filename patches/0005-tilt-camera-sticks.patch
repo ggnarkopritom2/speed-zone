@@ -1,0 +1,46 @@
+diff --git a/recomp/runtime/input.c b/recomp/runtime/input.c
+--- a/recomp/runtime/input.c
++++ b/recomp/runtime/input.c
+@@ -262,5 +262,15 @@ Attachment input_attachment(int player) {
+   pthread_mutex_unlock(&lock);
+   return attachment;
+ }
+-
++
++void input_camera_left_stick(int player, float axes[2]) {
++  axes[0] = axes[1] = 0;
++  if (!valid(player) || !getenv("SPEEDZONE_TILT_CAMERA")) return;
++  pthread_mutex_lock(&lock);
++  Player *p = &players[player];
++  if (p->connected && attachment_of(p) == ATTACHMENT_NONE)
++    memcpy(axes, p->sticks, sizeof(float) * 2);
++  pthread_mutex_unlock(&lock);
++}
++
+ void input_set_outputs(int player, int rumble, uint8_t lights) {
+diff --git a/recomp/runtime/pad_map.c b/recomp/runtime/pad_map.c
+--- a/recomp/runtime/pad_map.c
++++ b/recomp/runtime/pad_map.c
+@@ -1,3 +1,4 @@
+ // The mappings and the gyro pointer pad_map.h describes.
+ #include <math.h>
++#include <stdlib.h>
+ #include <string.h>
+@@ -59,9 +60,12 @@ static const float STICK_AS_PAD = 0.5f;  // How far a stick goes to press a direction.
+ uint32_t pad_wii_buttons(const PadInput *pad, PadLayout layout) {
+   uint32_t buttons = pad->buttons;
+-  if (layout == PAD_AS_SIDEWAYS) {  // One stick and few buttons: the stick works the D-pad too.
+-    if (pad->left[0] < -STICK_AS_PAD) buttons |= PAD_LEFT;
+-    if (pad->left[0] > STICK_AS_PAD) buttons |= PAD_RIGHT;
+-    if (pad->left[1] > STICK_AS_PAD) buttons |= PAD_UP;
+-    if (pad->left[1] < -STICK_AS_PAD) buttons |= PAD_DOWN;
++  if (layout == PAD_AS_SIDEWAYS) {
++    // Unless reserved for orbiting, the stick works the D-pad too.
++    if (!getenv("SPEEDZONE_TILT_CAMERA")) {
++      if (pad->left[0] < -STICK_AS_PAD) buttons |= PAD_LEFT;
++      if (pad->left[0] > STICK_AS_PAD) buttons |= PAD_RIGHT;
++      if (pad->left[1] > STICK_AS_PAD) buttons |= PAD_UP;
++      if (pad->left[1] < -STICK_AS_PAD) buttons |= PAD_DOWN;
++    }
+     return mapped(buttons, sideways, sizeof sideways / sizeof *sideways);
+   }

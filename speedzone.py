@@ -28,6 +28,7 @@ DEFAULT_INPUT = ROOT / "controllers.default.ini"
 KEYBOARD_PATCH = ROOT / "patches/0002-keyboard-controls.patch"
 RENDERER_PATCH = ROOT / "patches/0003-renderers.patch"
 CAMERA_STICK_PATCH = ROOT / "patches/0004-camera-stick.patch"
+TILT_CAMERA_STICKS_PATCH = ROOT / "patches/0005-tilt-camera-sticks.patch"
 LAYOUTS = {
     "wasd": ROOT / "controls.ini",
     "arrows": ROOT / "controls.arrows.ini",
@@ -57,7 +58,7 @@ def get_runtime(work):
     head = run("git", "-C", source, "rev-parse", "HEAD", capture_output=True, text=True)
     if head.stdout.strip() != REVISION:
         raise ValueError(f"Неожиданная ревизия Wii Recomp в {source}. Выберите новый --work.")
-    for patch in (FIFO_PATCH, KEYBOARD_PATCH, RENDERER_PATCH, CAMERA_STICK_PATCH):
+    for patch in (FIFO_PATCH, KEYBOARD_PATCH, RENDERER_PATCH, CAMERA_STICK_PATCH, TILT_CAMERA_STICKS_PATCH):
         applied = subprocess.run(["git", "-C", source, "apply", "--reverse", "--check", patch],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if applied.returncode != 0:
@@ -171,6 +172,8 @@ def play(args):
         env["LD_LIBRARY_PATH"] = str(local_glfw.parent) + (f":{existing}" if existing else "")
     env.setdefault("WII_RECOMP_REMOTES", "simulated")
     env.setdefault("WII_RECOMP_ATTACHMENT", "none" if args.layout == "tilt" else "classic")
+    if args.layout == "tilt":
+        env["SPEEDZONE_TILT_CAMERA"] = "1"
     env.setdefault("WII_RECOMP_SHOP_SERVER", "off")
     env.setdefault("WII_RECOMP_SCALE", "1")
     if args.controls is not None:

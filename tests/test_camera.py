@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from camera import _SITES, install_camera_hooks
+from camera import _PREVIOUS_GARAGE, _SITES, install_camera_hooks
 
 
 class CameraTests(unittest.TestCase):
@@ -20,6 +20,16 @@ class CameraTests(unittest.TestCase):
             self.assertEqual(first.count('#include "speedzone_camera.h"'), 1)
             self.assertIn("sz_rotate_camera", (generated / "speedzone_camera.h").read_text())
 
+    def test_upgrades_old_garage_hooks(self):
+        with tempfile.TemporaryDirectory() as work:
+            generated = Path(work)
+            source = generated / "part0000.c"
+            legacy = dict(_PREVIOUS_GARAGE)
+            source.write_text('#include "functions.h"\n' + "".join(legacy.get(site, site) for site, _ in _SITES))
+            install_camera_hooks(generated)
+            self.assertIn("sz_garage_apply(matrix, shown", source.read_text())
+            self.assertNotIn("refresh |= yaw", source.read_text())
+
     @unittest.skipUnless(shutil.which("cc"), "C compiler unavailable")
     def test_orbit_rotates_around_pivot_and_ignores_stick_drift(self):
         header_dir = Path(__file__).resolve().parents[1]
@@ -31,10 +41,14 @@ class CameraTests(unittest.TestCase):
 #include <string.h>
 static float matrix[16];
 static float stick[2];
+static float left[2];
 static uint64_t ticks = 1;
 uint64_t time_base(void) { return ticks; }
 void input_camera_stick(int player, float axes[2]) {
     (void)player; memcpy(axes, stick, sizeof stick);
+}
+void input_camera_left_stick(int player, float axes[2]) {
+    (void)player; memcpy(axes, left, sizeof left);
 }
 static uint32_t rd32(uint32_t address) { uint32_t u; memcpy(&u, matrix + address/4, 4); return u; }
 static uint16_t rd16(uint32_t address) { return (uint16_t)rd32(address); }
@@ -57,13 +71,32 @@ int main(void) {
     stick[0] = 1;
     stick[1] = 1;
     ticks += 1012500; sz_orbit_update(&orbit, 1, 0, 0);
-    const float yaw = orbit.yaw;
+    float yaw = orbit.yaw;
     if (yaw <= 0 || orbit.pitch >= 0) return 3;
     stick[0] = stick[1] = 0;
     ticks += 1012500; sz_orbit_update(&orbit, 1, 0, 1);
     if (orbit.yaw >= yaw) return 4;
     ticks += 1012500; sz_orbit_update(&orbit, 2, 0, 1);
-    return orbit.yaw != 0;
+    if (orbit.yaw != 0) return 5;
+    left[0] = -1;
+    ticks += 1012500; sz_orbit_update(&orbit, 2, 0, 0);
+    if (orbit.yaw >= 0) return 6;
+    yaw = orbit.yaw;
+    stick[0] = 1;
+    ticks += 1012500; sz_orbit_update(&orbit, 2, 0, 0);
+    if (orbit.yaw <= yaw) return 7;
+
+    /* A stock refresh reset the matrix. At zero steering we must retain the
+       upgrade view exactly, and at nonzero steering rotate from that view. */
+    const float upgrade[16] = {0,1,0,0, -1,0,0,0, 0,0,1,0, 0,8,2,1};
+    uint32_t shown[16];
+    memcpy(shown, upgrade, sizeof shown);
+    memcpy(matrix, basis, sizeof matrix);
+    sz_garage_apply(0, shown, 0, 0);
+    if (memcmp(matrix, upgrade, sizeof matrix)) return 8;
+    memcpy(matrix, basis, sizeof matrix);
+    sz_garage_apply(0, shown, 1.570796327f, 0);
+    return fabsf(matrix[12] + 8) > 0.0001f || fabsf(matrix[13]) > 0.0001f;
 }
 """)
             subprocess.run(["cc", "-I", header_dir, src, "-o", binary, "-lm"], check=True)
