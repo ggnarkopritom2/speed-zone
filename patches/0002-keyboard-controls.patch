@@ -84,14 +84,11 @@ diff --git a/recomp/runtime/input.h b/recomp/runtime/input.h
 index 1fce4fb..6ef8278 100644
 --- a/recomp/runtime/input.h
 +++ b/recomp/runtime/input.h
-@@ -46,6 +46,7 @@ void input_hold(int player, uint32_t buttons, int down);
+@@ -46,3 +46,4 @@ void input_hold(int player, uint32_t buttons, int down);
  void input_press(int player, uint32_t buttons);  // Held for a tenth of a second.
  void input_pointer(int player, float x, float y);
  void input_stick(int player, float x, float y);  // The left stick, -1 to 1 with y growing up.
 +void input_right_stick(int player, float x, float y);
- void input_snapshot(int player, PlayerState *out);
- uint32_t input_buttons(int player);
- // A host controller's share of a player's buttons, kept apart from the keyboard's holds so
 diff --git a/recomp/runtime/wii_remote.c b/recomp/runtime/wii_remote.c
 index aa06d5b..5454488 100644
 --- a/recomp/runtime/wii_remote.c

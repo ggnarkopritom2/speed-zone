@@ -1,5 +1,7 @@
 /.speedzone/
-/Speed Zone (USA).7z
 __pycache__/
+*.7z
+*.iso
+*.rvz
 *.wrd
 *.wbfs

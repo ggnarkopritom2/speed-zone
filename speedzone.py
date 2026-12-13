@@ -59,10 +59,15 @@ def get_runtime(work):
     if head.stdout.strip() != REVISION:
         raise ValueError(f"Неожиданная ревизия Wii Recomp в {source}. Выберите новый --work.")
     for patch in (FIFO_PATCH, KEYBOARD_PATCH, RENDERER_PATCH, CAMERA_STICK_PATCH, TILT_CAMERA_STICKS_PATCH):
-        applied = subprocess.run(["git", "-C", source, "apply", "--reverse", "--check", patch],
+        # The camera patch adds a declaration immediately after the keyboard patch's
+        # declaration. That keyboard hunk has only leading context so both can coexist.
+        apply = ["git", "-C", source, "apply"]
+        if patch == KEYBOARD_PATCH:
+            apply.append("--unidiff-zero")
+        applied = subprocess.run([*apply, "--reverse", "--check", patch],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if applied.returncode != 0:
-            run("git", "-C", source, "apply", patch)
+            run(*apply, patch)
     return source
 
 
