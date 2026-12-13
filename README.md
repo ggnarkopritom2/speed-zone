@@ -71,13 +71,16 @@ python3 speedzone.py run --controls ./my.ini    # своя раскладка
 
 Для **руления наклоном** используйте `python3 speedzone.py run --layout tilt` с любым из двух рендереров. Этот профиль передаёт данные датчиков как от Wii Remote, который держат боком, а не как от Classic Controller. Нужен геймпад с акселерометром и гироскопом, доступными SDL3. Поднимайте левый или правый край геймпада, как у руля. Правая лицевая кнопка — газ (Wii `2`), нижняя — тормоз (Wii `1`), верхняя — Wii `A`, `Start/Options` — Wii `+`.
 
-Наклон проверен на DualShock 4 по USB. Если кнопки работают, а наклон нет, проверьте доступ к `hidraw`. Для модели с USB ID `054c:09cc` в `/etc/udev/rules.d/70-speedzone-dualshock4.rules` помогло правило:
+### DualShock 4 по USB: если кнопки работают, а наклон нет
 
-```udev
-SUBSYSTEM=="hidraw", KERNELS=="0003:054C:09CC.*", TAG+="uaccess"
+Для DualShock 4 с USB ID `054c:09cc` один раз выполните на каждом ноутбуке, чтобы игра получила доступ к датчикам через `hidraw`:
+
+```sh
+echo 'SUBSYSTEM=="hidraw", KERNELS=="0003:054C:09CC.*", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-speedzone-dualshock4.rules
+sudo udevadm control --reload-rules
 ```
 
-После добавления правила выполните `sudo udevadm control --reload-rules`, переподключите геймпад и перезапустите игру. Это правило только для указанной модели по USB; Bluetooth не проверялся.
+Отключите и снова подключите USB-кабель, затем запустите `python3 speedzone.py run --layout tilt` **без `sudo`**. Пересборка не нужна. Правило проверено только для указанной модели по USB.
 
 Для первого заезда: создайте профиль → **Single Player** → **Solo / Carpartica**. Купите **Ventilator** за стартовые 10 000 в **Garage**: выберите машину, затем подтвердите покупку через корзину. Вернитесь назад, нажмите вниз до **Begin!** и подтверждайте `Enter` на следующих экранах.
 
