@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from camera import _PREVIOUS_GARAGE, _SITES, install_camera_hooks
+from camera import _PREVIOUS, _SITES, install_camera_hooks
 
 
 class CameraTests(unittest.TestCase):
@@ -20,15 +20,16 @@ class CameraTests(unittest.TestCase):
             self.assertEqual(first.count('#include "speedzone_camera.h"'), 1)
             self.assertIn("sz_rotate_camera", (generated / "speedzone_camera.h").read_text())
 
-    def test_upgrades_old_garage_hooks(self):
+    def test_upgrades_old_camera_hooks(self):
         with tempfile.TemporaryDirectory() as work:
             generated = Path(work)
             source = generated / "part0000.c"
-            legacy = dict(_PREVIOUS_GARAGE)
-            source.write_text('#include "functions.h"\n' + "".join(legacy.get(site, site) for site, _ in _SITES))
+            source.write_text('#include "functions.h"\n' + "".join(_PREVIOUS.get(site, site) for site, _ in _SITES))
             install_camera_hooks(generated)
             self.assertIn("sz_garage_apply(matrix, shown", source.read_text())
             self.assertNotIn("refresh |= yaw", source.read_text())
+            self.assertIn("sz_race_orbit_mode(mode, event)", source.read_text())
+            self.assertNotIn("mode <= 2 && mode == event", source.read_text())
 
     @unittest.skipUnless(shutil.which("cc"), "C compiler unavailable")
     def test_orbit_rotates_around_pivot_and_ignores_stick_drift(self):
@@ -57,6 +58,10 @@ static double single_to_double(uint32_t bits) { float f; memcpy(&f, &bits, 4); r
 static uint32_t double_to_single(double d) { float f = d; uint32_t u; memcpy(&u, &f, 4); return u; }
 #include "camera.h"
 int main(void) {
+    if (!sz_race_orbit_mode(0, 0) || !sz_race_orbit_mode(1, 1)
+        || !sz_race_orbit_mode(2, 2) || !sz_race_orbit_mode(3, 2)
+        || sz_race_orbit_mode(3, 1) || sz_race_orbit_mode(4, 2)
+        || sz_race_orbit_mode(3, 3)) return 9;
     const float basis[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 6,3,2,1};
     const float pivot[3] = {2,3,2};
     memcpy(matrix, basis, sizeof matrix);

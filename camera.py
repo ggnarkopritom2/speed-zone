@@ -91,7 +91,7 @@ L_801c0c28:;
 """,
     ),
 )
-_SITES = _GARAGE + (
+_RACE = (
     insert(
         "void f_80133bb4(void) { POLL();\n",
         "{ uint32_t e = (cpu.r[1] + -128); wr32s(e, cpu.r[1]); cpu.r[1] = e; }\n",
@@ -110,7 +110,7 @@ uint32_t orbit_matrix = 0, stock_matrix[16];
     /* A live local player in Solo/Race/Battle, excluding pause and transitions.
        The live event initializes mode from event; special viewing modes change it. */
     if (racer && rd8(racer + 0x2ca) == 0 && rd32(racer + 0x234) == 0
-        && (race_flags & 0x0010c001u) == 0x00100000u && mode <= 2 && mode == event) {
+        && (race_flags & 0x0010c001u) == 0x00100000u && sz_race_orbit_mode(mode, event)) {
         sz_orbit_update(&orbit, racer, 0, 1);
         if (orbit.yaw != 0 || orbit.pitch != 0) {
             float pivot[3];
@@ -134,6 +134,11 @@ uint32_t orbit_matrix = 0, stock_matrix[16];
 """,
     ),
 )
+_SITES = _GARAGE + _RACE
+_PREVIOUS = dict(_PREVIOUS_GARAGE)
+_PREVIOUS[_RACE[1][0]] = _RACE[1][1].replace(
+    "sz_race_orbit_mode(mode, event)", "mode <= 2 && mode == event"
+)
 
 
 def install_camera_hooks(generated):
@@ -141,7 +146,7 @@ def install_camera_hooks(generated):
     include = '#include "speedzone_camera.h"'
     marked_include = f"{include} /* {hashlib.sha256(header_text.encode()).hexdigest()[:16]} */"
     for original, hook in _SITES:
-        legacy = dict(_PREVIOUS_GARAGE).get(original)
+        legacy = _PREVIOUS.get(original)
         forms = tuple(dict.fromkeys(x for x in (original, hook, legacy) if x))
         matches = []
         for path in sorted(generated.glob("part*.c")):

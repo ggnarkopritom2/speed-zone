@@ -79,6 +79,11 @@ static void sz_garage_apply(uint32_t matrix, const uint32_t shown[16], float yaw
     }
 }
 
+static int sz_race_orbit_mode(uint32_t mode, uint16_t event) {
+    /* Solo with a ghost has event 2 but switches the live mode to 3. */
+    return (event <= 2 && mode == event) || (event == 2 && mode == 3);
+}
+
 static int sz_race_pivot(uint32_t racer, uint32_t matrix, float pivot[3]) {
     const uint32_t scene = rd32(0x8030783cu);
     const uint32_t cars = scene ? rd32(scene + 0x3d0) : 0;
